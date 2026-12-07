@@ -10,6 +10,10 @@ const tok = n => getComputedStyle(document.documentElement).getPropertyValue(n).
 const isDesktop = () => matchMedia("(min-width:900px)").matches;
 const fmtNum = (n, d = 1) => n.toFixed(d).replace(".", ",");
 const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
+const store_get = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const store_set = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const isStandalone = () => matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true;
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 let toastTimer;
 function toast(msg){
@@ -18,59 +22,62 @@ function toast(msg){
 }
 function banner(msg){ const b = $("#banner"); b.textContent = msg || ""; b.hidden = !msg; }
 
+const ICON = {
+  route: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 21 3l-8 18-2-8-8-2z"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>'
+};
+
 /* ---------- Zustand ---------- */
 const store = createStore();
 const S = {
   spots: [], filter: new Set(), sel: null, shared: null,
-  mode: "browse", tab: "licht", draft: null, dirty: false, pick: false,
-  date: null, min: null, sat: false, snap: "peek", me: null
+  mode: "browse", menu: false, open: false, topic: "licht", draft: null, dirty: false, pick: false,
+  date: null, min: null, sat: false, me: null, wx: null,
+  show: {sun: true, moon: true, core: false}
 };
 const getSpot = id => S.spots.find(s => s.id === id) || (S.shared && S.shared.id === id ? S.shared : null);
 const visibleSpots = () => S.spots.filter(s => !S.filter.size || S.filter.has(s.cat));
-try { S.sat = localStorage.getItem("fotoloco-sat") === "1"; } catch {}
+S.sat = store_get("fotoloco-sat") === "1";
+try { Object.assign(S.show, JSON.parse(store_get("fotoloco-show") || "{}")); } catch {}
 
-/* ---------- Info-Karte (Bottom Sheet) ---------- */
-const sheet = $("#sheet"), panel = $("#panel");
-function snapHeights(){
-  const h = window.innerHeight;
-  return {peek: 148, half: Math.round(h * 0.52), full: Math.round(h - 120)};
-}
-// Freier Kartenbereich neben bzw. über der Info-Karte, damit Spots dort mittig erscheinen.
+// Farben der Himmelskörper (auf Karte und Satellitenbild gut sichtbar)
+const BODY = {
+  sun: {label: "Sonne", color: "#FFC21A", low: "#FF6B3D", stroke: "#7A3A00"},
+  moon: {label: "Mond", color: "#F4F6FF", stroke: "#2B3350"},
+  core: {label: "Milchstraße", color: "#B79CFF", stroke: "#2A1A66"}
+};
+const POS = {sun: A.sunPos, moon: A.moonPos, core: A.corePos};
+const BODY_ICON = {
+  sun: '<svg viewBox="0 0 24 24" width="22" height="22"><g stroke="#7A3A00" stroke-width="1.6" stroke-linecap="round"><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></g><circle cx="12" cy="12" r="5" fill="#FFC21A" stroke="#7A3A00" stroke-width="1.4"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M19 15.5A8 8 0 0 1 8.5 5a8 8 0 1 0 10.5 10.5z" fill="#F4F6FF" stroke="#2B3350" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+  core: '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 2l2 7 7 3-7 2-2 8-2-8-7-2 7-3z" fill="#B79CFF" stroke="#2A1A66" stroke-width="1.3" stroke-linejoin="round"/><circle cx="19" cy="5" r="1.4" fill="#B79CFF"/><circle cx="5" cy="19" r="1.1" fill="#B79CFF"/></svg>'
+};
+
+/* ---------- Dock (Leiste unten) ---------- */
+const dock = $("#dock"), sheet = $("#sheet"), panel = $("#panel");
+// Freier Kartenbereich neben bzw. über dem Dock, damit Spots dort mittig erscheinen.
 function mapPadding(){
-  const px = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sheet-h")) || 0;
-  return isDesktop() ? {left: 424, top: 110, right: 0, bottom: 0} : {bottom: Math.min(px, window.innerHeight * 0.6), top: 110, left: 0, right: 0};
+  const top = Math.round($(".top").getBoundingClientRect().bottom) + 8;
+  const dh = S.mode === "form" || S.pick ? 0 : dock.offsetHeight;
+  if (isDesktop()) return {left: S.mode === "spot" ? 454 : 0, top, right: 0, bottom: 0};
+  return {bottom: Math.min(dh, window.innerHeight * 0.7), top, left: 0, right: 0};
 }
-function setSheet(px, animate = true){
-  sheet.classList.toggle("dragging", !animate);
-  document.documentElement.style.setProperty("--sheet-h", px + "px");
-  // setPadding würde eine laufende Kamerafahrt abbrechen
-  if (map && !map.isMoving()) syncPadding();
+function syncPadding(){
+  if (!map || map.isMoving()) return;
+  const want = mapPadding(), cur = map.getPadding();
+  if (["top", "bottom", "left", "right"].some(k => Math.abs((cur[k] || 0) - want[k]) > 1)) map.easeTo({padding: want, duration: 220});
 }
-function snapTo(name){
-  S.snap = name;
-  if (isDesktop()){ setSheet(0); return; }
-  setSheet(snapHeights()[name]);
-}
-(function initDrag(){
-  const handle = $("#handle");
-  let startY = null, startH = 0, moved = false;
-  handle.addEventListener("pointerdown", e => { startY = e.clientY; startH = sheet.getBoundingClientRect().height; moved = false; handle.setPointerCapture(e.pointerId); });
-  handle.addEventListener("pointermove", e => {
-    if (startY === null) return;
-    const dy = startY - e.clientY;
-    if (Math.abs(dy) > 4) moved = true;
-    if (moved){ const sh = snapHeights(); setSheet(Math.max(sh.peek - 40, Math.min(sh.full, startH + dy)), false); }
-  });
-  handle.addEventListener("pointerup", () => {
-    if (startY === null) return;
-    startY = null;
-    if (!moved){ snapTo(S.snap === "peek" ? "half" : S.snap === "half" ? "full" : "half"); return; }
-    const h = sheet.getBoundingClientRect().height, sh = snapHeights();
-    const best = Object.entries(sh).sort((a, b) => Math.abs(a[1] - h) - Math.abs(b[1] - h))[0][0];
-    snapTo(best);
-  });
-  window.addEventListener("resize", debounce(() => snapTo(S.snap), 150));
-})();
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--dock-h", (S.mode === "form" || S.pick ? 0 : dock.offsetHeight) + "px");
+  syncPadding();
+}).observe(dock);
 
 /* ---------- Karte ---------- */
 const SAT_ATTR = 'Satellitenbild: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP und die GIS User Community';
@@ -97,19 +104,55 @@ async function addPinImages(){
     if (!map.hasImage(name)) map.addImage(name, img, {pixelRatio: ratio});
   }
 }
-function firstSymbolLayer(){ return map.getStyle().layers.find(l => l.type === "symbol")?.id; }
+// Im Satellitenmodus liegt das Luftbild über allen Flächen, Straßen, Brücken und Gebäuden des Kartenstils.
+// Darüber kommen nur dünne Gebäude-Umrisse, schwache Straßenlinien und die Beschriftungen.
+function satBefore(){
+  const ls = map.getStyle().layers;
+  const i = ls.findIndex(l => l.type === "fill-extrusion" || l.id === "building-3d");
+  if (i < 0) return ls.find(l => l.type === "symbol")?.id;
+  return (ls.slice(i + 1).find(l => l.type === "symbol") || ls[i + 1] || {}).id;
+}
+const SAT_HIDE = ["building", "building-3d"];
 
 map?.on("load", async () => {
   banner("");
   await addPinImages();
-  const before = firstSymbolLayer();
+  const before = satBefore();
+  const vis = S.sat ? "visible" : "none";
   map.addSource("sat", {type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 19, attribution: SAT_ATTR});
-  map.addLayer({id: "sat", type: "raster", source: "sat", layout: {visibility: S.sat ? "visible" : "none"}}, before);
-  map.addSource("sun", {type: "geojson", data: emptyFC()});
-  const lineBase = {type: "line", source: "sun", layout: {"line-cap": "round"}, paint: {"line-color": ["get", "color"], "line-width": ["get", "w"]}};
-  map.addLayer({...lineBase, id: "sun-solid", filter: ["==", ["get", "kind"], "solid"]});
-  map.addLayer({...lineBase, id: "sun-dash", filter: ["==", ["get", "kind"], "dash"], layout: {"line-cap": "butt"}, paint: {...lineBase.paint, "line-dasharray": [2, 1.5]}});
-  map.addLayer({...lineBase, id: "sun-dot", filter: ["==", ["get", "kind"], "dot"], paint: {...lineBase.paint, "line-dasharray": [0.1, 2]}});
+  map.addLayer({id: "sat", type: "raster", source: "sat", layout: {visibility: vis}}, before);
+  const vec = map.getSource("openmaptiles") ? "openmaptiles" : null;
+  if (vec){
+    map.addLayer({id: "sat-roads", type: "line", source: vec, "source-layer": "transportation", minzoom: 9,
+      filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary", "tertiary", "minor"], true, false],
+      layout: {visibility: vis, "line-cap": "round", "line-join": "round"},
+      paint: {"line-color": "rgba(255,255,255,.5)", "line-width": ["interpolate", ["linear"], ["zoom"], 9, 0.6, 14, 1.2, 18, 2.5]}}, before);
+    map.addLayer({id: "sat-bld", type: "line", source: vec, "source-layer": "building", minzoom: 15,
+      layout: {visibility: vis}, paint: {"line-color": "rgba(255,255,255,.55)", "line-width": ["interpolate", ["linear"], ["zoom"], 15, 0.5, 18, 1.2]}}, before);
+  }
+  applySatToStyle();
+
+  // Himmel: Ring um den Spot, Bahnen und Positionen von Sonne, Mond und Milchstraße
+  map.addSource("sky", {type: "geojson", data: emptyFC()});
+  const k = v => ["==", ["get", "kind"], v];
+  const DOT = 0.2, GAP = 1.6, W = 3.5, CW = 6;
+  map.addLayer({id: "sky-ring-case", type: "line", source: "sky", filter: k("ring"), paint: {"line-color": "rgba(0,0,0,.35)", "line-width": 3.2}});
+  map.addLayer({id: "sky-ring", type: "line", source: "sky", filter: k("ring"), paint: {"line-color": "rgba(255,255,255,.9)", "line-width": 1.4}});
+  applySatToStyle();
+  map.addLayer({id: "sky-ray", type: "line", source: "sky", filter: k("ray"), layout: {"line-cap": "round"}, paint: {"line-color": ["get", "color"], "line-width": ["get", "w"], "line-opacity": 0.95}});
+  map.addLayer({id: "sky-path-case", type: "line", source: "sky", filter: k("path"), layout: {"line-cap": "round"}, paint: {"line-color": "rgba(0,0,0,.45)", "line-width": CW, "line-dasharray": [DOT * W / CW, GAP * W / CW]}});
+  map.addLayer({id: "sky-path", type: "line", source: "sky", filter: k("path"), layout: {"line-cap": "round"}, paint: {"line-color": ["get", "color"], "line-width": W, "line-dasharray": [DOT, GAP]}});
+  map.addLayer({id: "sky-dir", type: "line", source: "sky", filter: k("dir"), paint: {"line-color": ["get", "color"], "line-width": 2, "line-opacity": 0.9}});
+  map.addLayer({id: "sky-glow", type: "circle", source: "sky", filter: k("glow"), paint: {"circle-color": ["get", "color"], "circle-radius": 26, "circle-blur": 1, "circle-opacity": 0.55}});
+  map.addLayer({id: "sky-body", type: "circle", source: "sky", filter: k("body"), paint: {
+    "circle-color": ["get", "color"], "circle-radius": ["get", "r"], "circle-opacity": ["get", "o"],
+    "circle-stroke-color": ["get", "stroke"], "circle-stroke-width": 2, "circle-stroke-opacity": ["get", "o"]}});
+  // Beschriftungen in eigener Quelle: Fehlen die Schriftdateien, bleiben Kreis und Bahnen trotzdem sichtbar
+  map.addSource("sky-lbl", {type: "geojson", data: emptyFC()});
+  map.addLayer({id: "sky-lbl", type: "symbol", source: "sky-lbl", layout: {
+    "text-field": ["get", "label"], "text-font": ["Noto Sans Bold"], "text-size": ["get", "size"], "text-allow-overlap": true, "text-ignore-placement": true},
+    paint: {"text-color": "#fff", "text-halo-color": "rgba(0,0,0,.75)", "text-halo-width": 1.6}});
+
   map.addSource("spots", {type: "geojson", data: emptyFC(), cluster: true, clusterRadius: 44, clusterMaxZoom: 13});
   map.addLayer({id: "clusters", type: "circle", source: "spots", filter: ["has", "point_count"], paint: {
     "circle-color": tok("--accent"), "circle-opacity": .92, "circle-stroke-color": "#fff", "circle-stroke-width": 2,
@@ -120,25 +163,21 @@ map?.on("load", async () => {
   map.addLayer({id: "pins", type: "symbol", source: "spots", filter: ["!", ["has", "point_count"]], layout: {
     "icon-image": ["get", "icon"], "icon-anchor": "bottom", "icon-allow-overlap": true, "icon-ignore-placement": true,
     "icon-size": ["case", ["get", "sel"], 1.3, 1], "symbol-sort-key": ["case", ["get", "sel"], 2, 1]}});
-  map.on("mouseenter", "pins", () => map.getCanvas().style.cursor = "pointer");
-  map.on("mouseleave", "pins", () => map.getCanvas().style.cursor = S.pick ? "crosshair" : "");
-  map.on("mouseenter", "clusters", () => map.getCanvas().style.cursor = "pointer");
-  map.on("mouseleave", "clusters", () => map.getCanvas().style.cursor = S.pick ? "crosshair" : "");
-  drawSpots(); drawSun();
-  if (S.sel){ const s = getSpot(S.sel); s && map.jumpTo({center: [s.lng, s.lat], zoom: Math.max(map.getZoom(), 12)}); }
+  for (const id of ["pins", "clusters"]){
+    map.on("mouseenter", id, () => map.getCanvas().style.cursor = "pointer");
+    map.on("mouseleave", id, () => map.getCanvas().style.cursor = S.pick ? "crosshair" : "");
+  }
+  drawSpots(); drawSky();
+  if (S.sel){ const s = getSpot(S.sel); s && map.jumpTo({center: [s.lng, s.lat], zoom: Math.max(map.getZoom(), 14), padding: mapPadding()}); }
 });
 map?.on("error", e => { if (e?.sourceId === "sat") toast("Satellitenbild gerade nicht erreichbar."); });
-map?.on("moveend", () => { drawSun(); if (S.mode === "browse") renderBrowseList(); });
-function syncPadding(){
-  if (!map) return;
-  const want = mapPadding(), cur = map.getPadding();
-  if (["top", "bottom", "left", "right"].some(k => Math.abs((cur[k] || 0) - want[k]) > 1)) map.setPadding(want);
-}
-map?.on("moveend", syncPadding);
+map?.on("moveend", () => { syncPadding(); if (S.mode === "browse") renderBrowseList(); });
+map?.on("zoomend", () => drawSky());
+map?.on("moveend", () => drawSky());
 map?.on("click", e => {
   if (S.pick){ placePick(e.lngLat); return; }
   const f = map.queryRenderedFeatures(e.point, {layers: ["pins", "clusters"]})[0];
-  if (!f) return;
+  if (!f){ if (S.mode === "spot" && S.open) setOpen(false); return; }
   if (f.layer.id === "clusters"){
     map.getSource("spots").getClusterExpansionZoom(f.properties.cluster_id).then(z => map.easeTo({center: f.geometry.coordinates, zoom: z + 0.5}));
   } else selectSpot(f.properties.id);
@@ -154,32 +193,97 @@ function drawSpots(){
     properties: {id: s.id, icon: "pin-" + s.cat + (s.priv ? "-p" : ""), sel: s.id === S.sel}
   }))});
 }
-function drawSun(){
-  const src = map?.getSource("sun"); if (!src) return;
+
+/* ---------- Himmel auf der Karte ----------
+   Um den Spot liegt ein Kreis = Horizont. Je näher ein Punkt zur Mitte, desto höher steht der Himmelskörper
+   (Mitte = senkrecht über dir). Gepunktet: die Bahn über den Tag bzw. die Nacht. Kreis: Position zur gewählten Uhrzeit. */
+function skyRadius(s){
+  const pad = map.getPadding(), c = map.getContainer();
+  const w = c.clientWidth - (pad.left || 0) - (pad.right || 0), h = c.clientHeight - (pad.top || 0) - (pad.bottom || 0);
+  const px = Math.max(70, Math.min(w, h) * 0.4);
+  const mpp = 40075016.686 * Math.cos(s.lat * Math.PI / 180) / (512 * 2 ** map.getZoom());
+  return px * mpp;
+}
+let skyRaf = 0;
+function drawSky(){
+  if (skyRaf) return;
+  skyRaf = requestAnimationFrame(() => { skyRaf = 0; drawSkyNow(); });
+}
+function drawSkyNow(){
+  const src = map?.getSource("sky"); if (!src) return;
   const s = getSpot(S.sel);
-  if (!s || S.mode !== "spot" || !S.date || S.min == null){ src.setData(emptyFC()); return; }
-  const tz = A.tzFor(s.lat, s.lng), t = A.sunTimes(s.lat, s.lng, S.date, tz);
-  const b = map.getBounds(), diag = A.distanceKm({lat: b.getSouth(), lng: b.getWest()}, {lat: b.getNorth(), lng: b.getEast()}) * 1000;
-  const len = Math.max(150, diag * 0.3);
-  const feats = [];
-  const line = (bearing, color, kind, w, k = 1) => feats.push({type: "Feature", properties: {color, kind, w},
-    geometry: {type: "LineString", coordinates: [[s.lng, s.lat], A.destination(s.lat, s.lng, bearing, len * k)]}});
-  if (t.sunriseBearing != null) line(t.sunriseBearing, tok("--gold"), "solid", 5);
-  if (t.sunsetBearing != null) line(t.sunsetBearing, tok("--sunset"), "solid", 5);
-  const now = A.zonedTime(S.date, S.min, tz), sun = A.sunPos(now, s.lat, s.lng), core = A.corePos(now, s.lat, s.lng);
-  line(sun.b, tok("--accent"), sun.alt < 0 ? "dot" : "solid", 3, 0.75);
-  if (core.alt > 0) line(core.b, tok("--core"), "dash", 3, 0.85);
-  src.setData({type: "FeatureCollection", features: feats});
+  if (!s || S.mode !== "spot" || !S.date || S.min == null){ src.setData(emptyFC()); map.getSource("sky-lbl")?.setData(emptyFC()); return; }
+  const tz = A.tzFor(s.lat, s.lng), R = skyRadius(s);
+  const at = (b, alt) => A.destination(s.lat, s.lng, b, R * (90 - Math.max(0, alt)) / 90);
+  const F = [];
+  const add = (kind, geometry, props = {}) => F.push({type: "Feature", properties: {kind, ...props}, geometry});
+  const ring = []; for (let b = 0; b <= 360; b += 5) ring.push(A.destination(s.lat, s.lng, b, R));
+  add("ring", {type: "LineString", coordinates: ring});
+  [["N", 0], ["O", 90], ["S", 180], ["W", 270]].forEach(([l, b]) => add("lbl", {type: "Point", coordinates: A.destination(s.lat, s.lng, b, R * 1.09)}, {label: l, size: 13}));
+
+  const now = A.zonedTime(S.date, S.min, tz);
+  if (S.show.sun){
+    const t = A.sunTimes(s.lat, s.lng, S.date, tz);
+    const ray = (b, color, label) => {
+      add("ray", {type: "LineString", coordinates: [[s.lng, s.lat], A.destination(s.lat, s.lng, b, R)]}, {color, w: 2.5});
+      add("lbl", {type: "Point", coordinates: A.destination(s.lat, s.lng, b, R * 1.22)}, {label, size: 12});
+    };
+    if (t.sunriseBearing != null) ray(t.sunriseBearing, "#FFB020", "Aufgang " + A.fmtTime(t.sunrise, tz));
+    if (t.sunsetBearing != null) ray(t.sunsetBearing, "#FF6B3D", "Untergang " + A.fmtTime(t.sunset, tz));
+  }
+  for (const key of ["core", "moon", "sun"]){
+    if (!S.show[key]) continue;
+    const B = BODY[key], pos = POS[key];
+    // Sonne: Bahn des gewählten Tages. Mond und Milchstraße: zwölf Stunden vor und nach der gewählten Zeit (Nacht über Mitternacht)
+    const t0 = key === "sun" ? A.zonedTime(S.date, 0, tz) : new Date(now.getTime() - 12 * 36e5);
+    const t1 = key === "sun" ? A.zonedTime(S.date, 1439, tz) : new Date(now.getTime() + 12 * 36e5);
+    for (const seg of A.skyTrack(pos, s.lat, s.lng, t0, t1, 6)){
+      if (seg.length > 1) add("path", {type: "LineString", coordinates: seg.map(p => at(p.b, p.alt))}, {color: B.color});
+    }
+    const p = pos(now, s.lat, s.lng);
+    if (p.alt >= 0){
+      const xy = at(p.b, p.alt);
+      const col = key === "sun" && p.alt < A.GOLD_HIGH ? B.low : B.color;
+      add("dir", {type: "LineString", coordinates: [[s.lng, s.lat], xy]}, {color: col});
+      if (key === "sun") add("glow", {type: "Point", coordinates: xy}, {color: col});
+      add("body", {type: "Point", coordinates: xy}, {color: col, stroke: B.stroke, r: key === "sun" ? 11 : key === "moon" ? 9 : 8, o: 1});
+    } else if (key === "sun" && p.alt > -18){
+      // Sonne knapp unter dem Horizont: blasser Kreis am Rand zeigt, wo der Himmel noch hell ist
+      add("body", {type: "Point", coordinates: at(p.b, 0)}, {color: B.low, stroke: B.stroke, r: 7, o: 0.45});
+    }
+  }
+  src.setData({type: "FeatureCollection", features: F.filter(f => f.properties.kind !== "lbl")});
+  map.getSource("sky-lbl")?.setData({type: "FeatureCollection", features: F.filter(f => f.properties.kind === "lbl")});
+}
+
+function applySatToStyle(){
+  if (!map?.getLayer("sat")) return;
+  const v = S.sat ? "visible" : "none";
+  for (const id of ["sat", "sat-roads", "sat-bld"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", v);
+  for (const id of SAT_HIDE) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", S.sat ? "none" : "visible");
+  // Horizont-Kreis: auf dem Luftbild weiß mit Schatten, auf der hellen Karte dunkelgrau
+  if (map.getLayer("sky-ring")){
+    map.setPaintProperty("sky-ring", "line-color", S.sat ? "rgba(255,255,255,.9)" : "rgba(22,32,31,.55)");
+    map.setPaintProperty("sky-ring-case", "line-opacity", S.sat ? 1 : 0);
+  }
 }
 function setSat(on){
   S.sat = on;
-  try { localStorage.setItem("fotoloco-sat", on ? "1" : "0"); } catch {}
+  store_set("fotoloco-sat", on ? "1" : "0");
   $("#layerBtn").setAttribute("aria-pressed", on);
   $("#layerLbl").textContent = on ? "Karte" : "Satellit";
-  if (map?.getLayer("sat")) map.setLayoutProperty("sat", "visibility", on ? "visible" : "none");
+  applySatToStyle();
 }
 $("#layerBtn").onclick = () => setSat(!S.sat);
 setSat(S.sat);
+
+/* ---------- Vollbild ---------- */
+const fsBtn = $("#fsBtn");
+if (document.fullscreenEnabled && !isStandalone()){
+  fsBtn.hidden = false;
+  fsBtn.onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({navigationUI: "hide"}).catch(() => toast("Vollbild ist hier nicht möglich."));
+  document.addEventListener("fullscreenchange", () => fsBtn.setAttribute("aria-pressed", !!document.fullscreenElement));
+}
 
 /* ---------- Standort ---------- */
 let meMarker = null;
@@ -192,7 +296,7 @@ $("#locBtn").onclick = () => {
     if (!map) return;
     if (!meMarker){ const el = document.createElement("div"); el.className = "me"; meMarker = new maplibregl.Marker({element: el}); }
     meMarker.setLngLat([S.me.lng, S.me.lat]).addTo(map);
-    map.flyTo({center: [S.me.lng, S.me.lat], zoom: Math.max(map.getZoom(), 14)});
+    map.flyTo({center: [S.me.lng, S.me.lat], zoom: Math.max(map.getZoom(), 14), padding: mapPadding()});
   }, err => {
     toast(err.code === 1 ? "Standort ist nicht erlaubt. Du kannst ihn in den Einstellungen deines Browsers freigeben." : "Standort konnte gerade nicht bestimmt werden.");
   }, {enableHighAccuracy: true, timeout: 15000, maximumAge: 60000});
@@ -203,50 +307,35 @@ function confirmDiscard(){
   if (S.mode === "form" && S.dirty) return confirm("Deine Eingaben für diesen Spot sind noch nicht gespeichert. Verwerfen?");
   return true;
 }
+function setModeAttr(){ document.body.dataset.mode = S.pick ? "pick" : S.mode; }
 function render(){
-  if (S.mode === "spot" && getSpot(S.sel)) return renderSpot(getSpot(S.sel));
-  if (S.mode === "form" && S.draft) return renderForm();
-  S.mode = "browse"; renderBrowse();
+  if (S.mode === "spot" && !getSpot(S.sel)) S.mode = "browse";
+  if (S.mode === "form" && !S.draft) S.mode = "browse";
+  setModeAttr();
+  if (S.mode === "form"){ renderForm(); sheet.hidden = false; }
+  else if (S.menu){ renderMenu(); sheet.hidden = false; }
+  else sheet.hidden = true;
+  if (S.mode === "spot") renderSpotDock(getSpot(S.sel));
+  else if (S.mode === "browse") renderBrowseDock();
+  document.documentElement.style.setProperty("--dock-h", (S.mode === "form" || S.pick ? 0 : dock.offsetHeight) + "px");
 }
-function catBadge(cat){ return `<span class="badge" style="--c:var(--cat-${cat})"><span class="dot"></span>${esc(CATS[cat])}</span>`; }
 const pinThumb = {};
 function pinMini(s){
   const key = s.cat + (s.priv ? "-p" : "");
   if (!pinThumb[key]){ const c = drawPin(s.cat, s.priv, tok("--cat-" + s.cat), 2, true); pinThumb[key] = c.toDataURL(); }
-  return `<span class="pinmini" style="--c:var(--cat-${s.cat})"><img src="${pinThumb[key]}" alt=""></span>`;
+  return `<span class="pinmini"><img src="${pinThumb[key]}" alt=""></span>`;
 }
 function fmtKm(km){ return km < 1 ? Math.round(km * 1000) + " m" : km < 10 ? fmtNum(km) + " km" : Math.round(km) + " km"; }
 
-function renderBrowse(){
-  panel.innerHTML = `
-  <section class="sec">
-    <div class="spread"><h2 id="browseTitle">Spots hier</h2></div>
-    <div class="list" id="browseList"></div>
-  </section>
-  <section class="sec">
-    <details>
-      <summary><b>So funktioniert FotoLoco</b></summary>
-      <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
-        <p>Tipp auf einen Spot. Du siehst, wann und aus welcher Richtung die Sonne auf- und untergeht, wann goldene und blaue Stunde sind, wie das Wetter wird und wann die Milchstraße zu sehen ist.</p>
-        <p>Mit <b>+ Spot</b> trägst du eigene Orte ein: öffentlich oder privat.</p>
-        <div class="legend">
-          <span style="--c:var(--gold)"><i></i>Sonnenaufgang</span><span style="--c:var(--sunset)"><i></i>Sonnenuntergang</span>
-          <span style="--c:var(--accent)"><i></i>Sonne zur gewählten Zeit</span><span style="--c:var(--core)"><i class="dash"></i>Milchstraße</span>
-        </div>
-      </div>
-    </details>
-    <div class="note">Testversion: Deine Spots werden nur in diesem Browser gespeichert. Mach ab und zu eine Sicherung.</div>
-    <div class="foot">
-      <button type="button" id="exportBtn">Sicherung herunterladen</button>
-      <button type="button" id="importBtn">Sicherung laden</button>
-      <input type="file" id="importIn" accept="application/json,.json" hidden>
-      <a href="impressum.html">Impressum</a><a href="datenschutz.html">Datenschutz</a>
-    </div>
-  </section>`;
+/* ----- Übersicht: Spots im Kartenausschnitt zum seitlichen Wischen ----- */
+function renderBrowseDock(){
+  const tip = isIOS && !isStandalone() && store_get("fotoloco-tip-ios") !== "1";
+  dock.innerHTML = `
+    <div class="dock-head"><div class="t"><b id="browseTitle">Spots hier</b><small id="browseSub">Tippe auf einen Spot für Licht, Sonne und Mond</small></div></div>
+    ${tip ? `<div class="tip"><p><b>Tipp für Vollbild:</b> Tippe in Safari auf <b>Teilen</b> und dann <b>Zum Home-Bildschirm</b>. Dann startet FotoLoco wie eine App, ohne Browserleiste.</p><button type="button" id="tipX" aria-label="Tipp schließen">✕</button></div>` : ""}
+    <div id="browseList"></div>`;
+  $("#tipX") && ($("#tipX").onclick = () => { store_set("fotoloco-tip-ios", "1"); renderBrowseDock(); });
   renderBrowseList();
-  $("#exportBtn").onclick = exportBackup;
-  $("#importBtn").onclick = () => $("#importIn").click();
-  $("#importIn").onchange = e => importBackup(e.target.files[0]);
 }
 function renderBrowseList(){
   const box = $("#browseList"); if (!box) return;
@@ -255,157 +344,303 @@ function renderBrowseList(){
   let list = visibleSpots();
   if (b) list = list.filter(s => b.contains([s.lng, s.lat]));
   list = list.map(s => ({s, d: A.distanceKm({lat: center.lat, lng: center.lng}, s)})).sort((x, y) => x.d - y.d);
-  const ref = S.me || null;
-  $("#browseTitle").textContent = list.length ? `${list.length} ${list.length === 1 ? "Spot" : "Spots"} in diesem Ausschnitt` : "Spots hier";
+  $("#browseTitle").textContent = list.length ? `${list.length} ${list.length === 1 ? "Spot" : "Spots"} hier` : "Spots hier";
   if (!list.length){
-    box.innerHTML = `<p class="muted">${S.spots.length ? "In diesem Kartenausschnitt gibt es noch keine Spots" + (S.filter.size ? " in den gewählten Kategorien" : "") + ". Zoom heraus oder trag selbst einen ein." : "Noch keine Spots. Trag deinen ersten Lieblingsort ein, zum Beispiel ein Parkdeck mit Blick über die Stadt."}</p>`;
+    box.innerHTML = `<p class="emptytxt">${S.spots.length ? "In diesem Kartenausschnitt gibt es noch keine Spots" + (S.filter.size ? " in den gewählten Kategorien" : "") + ". Zoom heraus oder trag selbst einen ein." : "Noch keine Spots. Trag deinen ersten Lieblingsort ein, zum Beispiel ein Parkdeck mit Blick über die Stadt."}</p>`;
     return;
   }
-  box.innerHTML = list.slice(0, 60).map(({s, d}) => `<button type="button" data-id="${esc(s.id)}">${pinMini(s)}<span class="t"><b>${esc(s.name)}</b><small>${esc(CATS[s.cat])}${s.priv ? " · privat" : ""}</small></span><span class="d">${ref ? fmtKm(A.distanceKm(ref, s)) : ""}</span></button>`).join("");
-  box.querySelectorAll("button").forEach(btn => btn.onclick = () => selectSpot(btn.dataset.id, true));
+  const ref = S.me;
+  box.innerHTML = `<div class="spotcards">${list.slice(0, 40).map(({s}) => `<button type="button" class="spotcard" data-id="${esc(s.id)}">${pinMini(s)}<span class="t"><b>${esc(s.name)}</b><small>${esc(CATS[s.cat])}${s.priv ? " · privat" : ""}${ref ? " · " + fmtKm(A.distanceKm(ref, s)) : ""}</small></span></button>`).join("")}</div>`;
+  box.querySelectorAll(".spotcard").forEach(btn => btn.onclick = () => selectSpot(btn.dataset.id, true));
 }
 
-/* ---------- Spot-Ansicht ---------- */
+/* ----- Spot: Kopf, Themen-Knöpfe und aufklappbare Karten ----- */
+const TOPICS = [
+  ["licht", "Sonne & Mond"], ["zeiten", "Lichtzeiten"], ["wetter", "Wetter"], ["nacht", "Milchstraße"],
+  ["info", "Spot-Info"], ["anfahrt", "Anfahrt"], ["shooting", "Models & Andrang"], ["recht", "Risiko & Recht"],
+  ["medien", "Medien"], ["community", "Community"]
+];
+function topicEmpty(s, k){
+  return {info: !s.desc && !s.bestTimes.length, anfahrt: !s.parking, shooting: !s.changing && !s.crowd,
+    recht: !s.risk && !s.legal && !s.drone, medien: !s.videos.length, community: true}[k] || false;
+}
 function lvl(n, max, c){ let h = `<span class="lvl" style="--c:${c}">`; for (let i = 1; i <= max; i++) h += `<b class="${i <= n ? "on" : ""}"></b>`; return h + "</span>"; }
 const riskColor = r => r === "hoch" ? "var(--bad)" : r === "mittel" ? "var(--warn)" : "var(--ok)";
+const NA = '<span class="muted">Noch keine Angabe</span>';
+const PARKDECK_HINT = "Parkhäuser und Parkdecks sind fast immer Privatgelände: Der Betreiber hat das Hausrecht, auch wenn die Stadt ihn betreibt. Kurze Fotos für dich werden meist geduldet. Für Shootings mit Models, Stativ und Licht oder für kommerzielle Aufnahmen frag vorher beim Betreiber. Drohnenflüge brauchen dort fast immer seine Zustimmung.";
 
-function renderSpot(s){
-  const tz = A.tzFor(s.lat, s.lng);
+function ensureTime(s, tz){
   if (!S.date) S.date = A.dateInTz(new Date(), tz);
   if (S.min == null){ const t = A.sunTimes(s.lat, s.lng, S.date, tz).sunset; S.min = t instanceof Date && !isNaN(t) ? A.minutesOfDay(t, tz) : 20 * 60; }
-  const mini = [];
-  if (s.bestTimes.length) mini.push(`<span class="badge">☀ ${esc(s.bestTimes.slice(0, 2).join(", "))}</span>`);
-  if (s.crowd) mini.push(`<span class="badge">👥 ${esc(CROWD[s.crowd])}</span>`);
-  if (s.risk) mini.push(`<span class="badge" style="--c:${riskColor(s.risk)}"><span class="dot"></span>Risiko ${esc(RISK[s.risk].toLowerCase())}</span>`);
-  if (s.drone) mini.push(`<span class="badge">Drohne: ${esc(DRONE[s.drone].split(" ")[0])}</span>`);
+}
+function renderSpotDock(s){
+  const tz = A.tzFor(s.lat, s.lng);
+  ensureTime(s, tz);
   const own = !s.shared;
-  panel.innerHTML = `
-  <section class="sec">
-    <div class="spread">
-      <div class="row">${catBadge(s.cat)}${s.priv ? '<span class="badge">🔒 Privat</span>' : ""}${s.example ? '<span class="badge" title="Startdaten mit wenigen Angaben">Beispiel</span>' : ""}${s.shared ? '<span class="badge">Geteilt</span>' : ""}</div>
-      <button class="close" id="close" type="button" aria-label="Schließen">✕</button>
+  const sub = [CATS[s.cat], s.priv ? "🔒 privat" : "", s.example ? "Beispiel" : "", s.shared ? "geteilt" : ""].filter(Boolean).join(" · ");
+  dock.innerHTML = `
+    <div class="dock-head" id="dockHead">
+      ${pinMini(s)}
+      <div class="t"><b>${esc(s.name)}</b><small>${esc(sub)}</small></div>
+      <a class="ib" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}" title="Route planen" aria-label="Route planen">${ICON.route}</a>
+      <button class="ib" id="shareBtn" type="button" title="Teilen" aria-label="Teilen">${ICON.share}</button>
+      ${own ? `<button class="ib" id="editBtn" type="button" title="Bearbeiten" aria-label="Bearbeiten">${ICON.edit}</button>` : `<button class="ib primary" id="adoptBtn" type="button" title="In meine Spots übernehmen" aria-label="In meine Spots übernehmen">${ICON.plus}</button>`}
+      <button class="ib" id="openBtn" type="button" aria-label="${S.open ? "Zuklappen" : "Aufklappen"}" title="${S.open ? "Zuklappen" : "Aufklappen"}">${S.open ? ICON.down : ICON.up}</button>
+      <button class="ib" id="close" type="button" title="Schließen" aria-label="Spot schließen">${ICON.close}</button>
     </div>
-    <h2>${esc(s.name)}</h2>
-    ${mini.length ? `<div class="facts-mini">${mini.join("")}</div>` : `<p class="muted small">Noch wenige Angaben${own ? " – ergänze sie über „Bearbeiten“." : "."}</p>`}
-    <div class="row">
-      <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}">Route</a>
-      <button class="btn" id="shareBtn" type="button">Teilen</button>
-      ${own ? '<button class="btn" id="editBtn" type="button">Bearbeiten</button>' : '<button class="btn primary" id="adoptBtn" type="button">In meine Spots übernehmen</button>'}
-    </div>
-  </section>
-  <nav class="tabs" role="tablist">
-    ${[["licht", "Licht"], ["ort", "Vor Ort"], ["medien", "Medien"], ["community", "Community"]].map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}</button>`).join("")}
-  </nav>
-  <div id="tabBody"></div>`;
+    <nav class="topics" id="topics" role="tablist" aria-label="Themen">
+      ${TOPICS.map(([k, l]) => `<button type="button" role="tab" class="topic${topicEmpty(s, k) ? " empty" : ""}" data-k="${k}" aria-selected="${S.open && S.topic === k}">${l}</button>`).join("")}
+    </nav>
+    <div class="cards" id="cards" ${S.open ? "" : "hidden"}>
+      ${TOPICS.map(([k]) => `<article class="card" data-k="${k}" role="tabpanel">${cardHTML(s, tz, k)}</article>`).join("")}
+    </div>`;
   $("#close").onclick = closeSpot;
   $("#shareBtn").onclick = () => shareSpot(s);
   $("#editBtn") && ($("#editBtn").onclick = () => openForm(s));
   $("#adoptBtn") && ($("#adoptBtn").onclick = () => adoptShared(s));
-  panel.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderSpot(s); });
-  const body = $("#tabBody");
-  if (S.tab === "licht") renderLight(s, tz, body);
-  else if (S.tab === "ort") renderPlace(s, body);
-  else if (S.tab === "medien") renderMedia(s, body);
-  else renderCommunity(body);
+  $("#openBtn").onclick = () => setOpen(!S.open);
+  dock.querySelectorAll(".topic").forEach(b => b.onclick = () => {
+    if (S.open && S.topic === b.dataset.k) setOpen(false);
+    else { S.topic = b.dataset.k; setOpen(true); }
+  });
+  initHeadSwipe();
+  wireLight(s, tz);
+  wireMedia(s);
+  const cards = $("#cards");
+  cards.addEventListener("scroll", debounce(() => {
+    if (!S.open) return;
+    const i = Math.round(cards.scrollLeft / cards.clientWidth), k = TOPICS[i]?.[0];
+    if (k && k !== S.topic){ S.topic = k; markTopic(); }
+  }, 90), {passive: true});
+  if (S.open) requestAnimationFrame(() => { scrollToTopic(false); markTopic(); });
+}
+function cardHTML(s, tz, k){
+  switch (k){
+    case "licht": return lightHTML(s, tz);
+    case "zeiten": return timesHTML(s, tz);
+    case "wetter": return `<h3>Wolken zur Fotozeit</h3><div id="wx"><p class="muted small">Lade Vorhersage …</p></div>`;
+    case "nacht": return nightHTML(s, tz);
+    case "info": return `
+      ${s.desc ? `<p style="white-space:pre-line">${esc(s.desc)}</p>` : `<p class="muted">Noch keine Beschreibung${s.shared ? "" : " – ergänze sie über „Bearbeiten“"}.</p>`}
+      <dl class="facts"><dt>Beste Zeit</dt><dd>${s.bestTimes.length ? esc(s.bestTimes.join(", ")) : NA}</dd>
+      <dt>Koordinaten</dt><dd class="mono">${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}</dd></dl>`;
+    case "anfahrt": return `<h3>Anfahrt & Parken</h3><p style="white-space:pre-line">${s.parking ? esc(s.parking) : NA}</p>
+      <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}">${ICON.route.replace("<svg", '<svg width="18" height="18"')} Route planen</a>`;
+    case "shooting": return `<dl class="facts">
+      <dt>Umziehen</dt><dd>${s.changing ? esc(CHANGING[s.changing]) : NA}</dd>
+      <dt>Andrang</dt><dd>${s.crowd ? lvl(s.crowd, 5, "var(--warn)") + esc(CROWD[s.crowd]) : NA}</dd></dl>`;
+    case "recht": return `<dl class="facts">
+      <dt>Risiko</dt><dd>${s.risk ? lvl({niedrig: 1, mittel: 2, hoch: 3}[s.risk], 3, riskColor(s.risk)) + esc(RISK[s.risk]) : NA}</dd>
+      <dt>Rechtliches</dt><dd>${s.legal ? esc(s.legal) : NA}</dd>
+      <dt>Drohne</dt><dd>${s.drone ? esc(DRONE[s.drone]) : NA}</dd></dl>
+      ${s.cat === "parkdeck" ? `<div class="note">${PARKDECK_HINT}</div>` : ""}
+      <p class="muted small">Angaben stammen von Nutzern und sind keine Rechtsberatung. Drohnenzonen bitte immer in der offiziellen Karte prüfen, in Deutschland unter <a href="https://www.dipul.de" target="_blank" rel="noopener">dipul.de</a>.</p>`;
+    case "medien": return `<h3>Videos</h3>
+      ${s.videos.length ? '<ul class="links">' + s.videos.map(u => `<li><a href="${esc(u)}" target="_blank" rel="noopener">▶ ${esc(u.replace(/^https:\/\/(www\.)?/, ""))}</a></li>`).join("") + "</ul>" : '<p class="muted">Noch keine Videos.</p>'}
+      ${s.shared ? "" : `<div class="row"><input type="url" id="ytIn" placeholder="YouTube-Link einfügen" style="flex:1;min-width:0"><button class="btn" id="ytAdd" type="button">Hinzufügen</button></div><p class="muted small" id="ytMsg" hidden></p>`}
+      <h3>Fotos</h3><p class="muted small">Fotos hochladen kommt mit der gemeinsamen Datenbank.</p>`;
+    case "community": return `<p class="muted">Bewertungen und Kommentare kommen mit der gemeinsamen Datenbank. Dann kannst du Spots nach Motiv, Licht, Ruhe, Erreichbarkeit und Sicherheit bewerten und Tipps mit anderen teilen.</p>`;
+  }
+  return "";
+}
+function setOpen(open){
+  S.open = open;
+  const cards = $("#cards"); if (!cards) return;
+  cards.hidden = !open;
+  const ob = $("#openBtn");
+  if (ob){ ob.innerHTML = open ? ICON.down : ICON.up; ob.setAttribute("aria-label", open ? "Zuklappen" : "Aufklappen"); ob.title = ob.getAttribute("aria-label"); }
+  if (open){ scrollToTopic(false); requestAnimationFrame(drawArc); }
+  markTopic();
+}
+function scrollToTopic(smooth){
+  const cards = $("#cards"); if (!cards) return;
+  const i = Math.max(0, TOPICS.findIndex(t => t[0] === S.topic));
+  cards.scrollTo({left: i * cards.clientWidth, behavior: smooth ? "smooth" : "instant"});
+}
+function markTopic(){
+  const box = $("#topics"); if (!box) return;
+  let sel = null;
+  box.querySelectorAll(".topic").forEach(b => { const on = S.open && b.dataset.k === S.topic; b.setAttribute("aria-selected", on); if (on) sel = b; });
+  if (sel) box.scrollTo({left: sel.offsetLeft - (box.clientWidth - sel.offsetWidth) / 2, behavior: "smooth"});
+  // Höhe passt sich der aktuellen Karte an
+  const cards = $("#cards"), card = cards && !cards.hidden && cards.querySelector(`.card[data-k="${S.topic}"]`);
+  if (card) cards.style.height = Math.min(card.scrollHeight, parseFloat(getComputedStyle(card).maxHeight) || 9999) + "px";
+  if (S.open && S.topic === "wetter") loadWeather();
+  if (S.open && S.topic === "licht") drawArc();
+}
+// Am Kopf nach oben/unten wischen klappt die Karten auf und zu
+function initHeadSwipe(){
+  const h = $("#dockHead"); if (!h) return;
+  let y0 = null;
+  h.addEventListener("pointerdown", e => { if (!e.target.closest("button,a")) y0 = e.clientY; });
+  h.addEventListener("pointerup", e => {
+    if (y0 === null) return;
+    const dy = e.clientY - y0; y0 = null;
+    if (dy < -25) setOpen(true); else if (dy > 25) setOpen(false); else if (Math.abs(dy) < 6) setOpen(!S.open);
+  });
+  h.addEventListener("pointercancel", () => y0 = null);
 }
 
-function renderLight(s, tz, body){
-  const t = A.sunTimes(s.lat, s.lng, S.date, tz);
-  const n = A.nightInfo(s.lat, s.lng, S.date, tz);
-  const f = d => A.fmtTime(d, tz);
-  const range = r => f(r[0]) + "–" + f(r[1]);
+/* ----- Licht-Karte: Datum, Sonne/Mond/Milchstraße, Bogengrafik ----- */
+const WD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"], MO = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."];
+function fmtDate(d){ const [y, m, dd] = d.split("-").map(Number); return WD[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()] + ", " + dd + ". " + MO[m - 1]; }
+function lightHTML(s, tz){
   const today = A.dateInTz(new Date(), tz);
-  const quick = [["Heute", today], ["Morgen", A.addDays(today, 1)]];
-  const wd = new Date(today + "T12:00:00Z").getUTCDay();
-  const sat = A.addDays(today, ((6 - wd + 7) % 7) || 7), sun = A.addDays(today, ((7 - wd) % 7) || 7);
-  quick.push(["Samstag", sat], ["Sonntag", sun]);
-  const devOff = -new Date().getTimezoneOffset(), spotOff = A.tzOffset(new Date(), tz), diff = (spotOff - devOff) / 60;
+  const rel = S.date === today ? "Heute" : S.date === A.addDays(today, 1) ? "Morgen" : fmtDate(S.date);
+  return `
+    <div class="ctl">
+      <button class="ib" type="button" id="dPrev" aria-label="Einen Tag zurück">${ICON.prev}</button>
+      <label class="datepick" title="Datum wählen"><span>${rel === "Heute" || rel === "Morgen" ? rel + ", " + fmtDate(S.date).split(", ")[1] : rel}</span><input type="date" id="date" value="${S.date}" aria-label="Datum vor Ort"></label>
+      <button class="ib" type="button" id="dNext" aria-label="Einen Tag weiter">${ICON.next}</button>
+      <span class="grow"></span>
+      ${["sun", "moon", "core"].map(k => `<button type="button" class="tog" data-b="${k}" aria-pressed="${S.show[k]}" title="${BODY[k].label} zeigen" aria-label="${BODY[k].label} zeigen" style="--c:${BODY[k].color}">${BODY_ICON[k]}</button>`).join("")}
+    </div>
+    <div>
+      <canvas class="arc" id="arc" tabindex="0" aria-label="Höhe von Sonne, Mond und Milchstraße über den Tag. Tippen oder ziehen wählt die Uhrzeit, Pfeiltasten verschieben sie."></canvas>
+      <div class="ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24 Uhr</span></div>
+    </div>
+    <div class="ro"><div id="ro"></div><button type="button" class="chip" id="nowBtn">Jetzt</button></div>`;
+}
+function timesHTML(s, tz){
+  const t = A.sunTimes(s.lat, s.lng, S.date, tz), f = d => A.fmtTime(d, tz), range = r => f(r[0]) + "–" + f(r[1]);
+  const devOff = -new Date().getTimezoneOffset(), spotOff = A.tzOffset(new Date(), tz), diff = (spotOff - devOff) / 60, offH = spotOff / 60;
   const tzNote = diff ? ` · ${fmtNum(Math.abs(diff), Number.isInteger(diff) ? 0 : 1)} Std. ${diff > 0 ? "später" : "früher"} als bei dir` : "";
-  const offH = spotOff / 60;
+  const ok = d => d instanceof Date && !isNaN(d);
+  const tc = (label, col, v, sub, at) => `<button type="button" class="tcard" style="--c:var(${col})" ${ok(at) ? `data-min="${A.minutesOfDay(at, tz)}"` : "disabled"}><span class="k"><i></i>${label}</span><span class="v">${v}</span>${sub ? `<span class="s">${sub}</span>` : ""}</button>`;
+  return `<h3>${esc(fmtDate(S.date))}</h3>
+    <div class="times">
+      ${tc("Blaue Stunde morgens", "--blue", range(t.blueMorning), "", t.blueMorning[0])}
+      ${tc("Sonnenaufgang", "--gold", f(t.sunrise), A.fmtBearing(t.sunriseBearing), t.sunrise)}
+      ${tc("Goldene Stunde morgens", "--gold", range(t.goldMorning), "", t.goldMorning[0])}
+      ${tc("Goldene Stunde abends", "--gold", range(t.goldEvening), "", t.goldEvening[0])}
+      ${tc("Sonnenuntergang", "--sunset", f(t.sunset), A.fmtBearing(t.sunsetBearing), t.sunset)}
+      ${tc("Blaue Stunde abends", "--blue", range(t.blueEvening), "", t.blueEvening[0])}
+    </div>
+    <p class="muted small">Tippe auf eine Zeit, um sie auf der Karte zu sehen.</p>
+    <p class="tzline">Ortszeit am Spot (UTC${offH >= 0 ? "+" : "−"}${fmtNum(Math.abs(offH), Number.isInteger(offH) ? 0 : 1)})${tzNote}</p>`;
+}
+function nightHTML(s, tz){
+  const n = A.nightInfo(s.lat, s.lng, S.date, tz), f = d => A.fmtTime(d, tz);
   let mw;
   if (!n.dark) mw = "In dieser Nacht wird es nicht richtig dunkel. Die Milchstraße ist kaum zu sehen.";
   else if (!n.win) mw = "Das Zentrum der Milchstraße steht in dieser Nacht nicht über dem Horizont, solange es dunkel ist. In Mitteleuropa ist es etwa von März bis September zu sehen.";
   else mw = `Sichtbar von <b class="mono">${f(n.win.from)}</b> bis <b class="mono">${f(n.win.to)}</b>. Am höchsten um <b class="mono">${f(n.best.t)}</b>: ${Math.round(n.best.alt)}° über dem Horizont in Richtung <b class="mono">${A.fmtBearing(n.best.b)}</b>.`;
   const moonTxt = `Mond ${Math.round(n.moonFrac * 100)} % beleuchtet · Aufgang ${f(n.moonRise)} · Untergang ${f(n.moonSet)}` +
     (n.win ? (n.moonDisturbs ? ". <b>Der helle Mond stört</b> im Milchstraßen-Fenster." : ". Der Mond stört kaum.") : "");
-  body.innerHTML = `
-  <section class="sec">
-    <div class="dates" role="group" aria-label="Datum wählen">
-      ${quick.map(([l, d]) => `<button type="button" class="chip" data-d="${d}" aria-pressed="${S.date === d}">${l}</button>`).join("")}
-      <input type="date" id="date" value="${S.date}" aria-label="Datum vor Ort">
-    </div>
-    <p class="tzline">Ortszeit am Spot (UTC${offH >= 0 ? "+" : "−"}${fmtNum(Math.abs(offH), Number.isInteger(offH) ? 0 : 1)})${tzNote}</p>
-    <div class="times">
-      <div class="tcard" style="--c:var(--blue)"><span class="k"><i></i>Blaue Stunde morgens</span><span class="v">${range(t.blueMorning)}</span></div>
-      <div class="tcard" style="--c:var(--gold)"><span class="k"><i></i>Sonnenaufgang</span><span class="v">${f(t.sunrise)}</span><span class="s">${A.fmtBearing(t.sunriseBearing)}</span></div>
-      <div class="tcard" style="--c:var(--gold)"><span class="k"><i></i>Goldene Stunde morgens</span><span class="v">${range(t.goldMorning)}</span></div>
-      <div class="tcard" style="--c:var(--gold)"><span class="k"><i></i>Goldene Stunde abends</span><span class="v">${range(t.goldEvening)}</span></div>
-      <div class="tcard" style="--c:var(--sunset)"><span class="k"><i></i>Sonnenuntergang</span><span class="v">${f(t.sunset)}</span><span class="s">${A.fmtBearing(t.sunsetBearing)}</span></div>
-      <div class="tcard" style="--c:var(--blue)"><span class="k"><i></i>Blaue Stunde abends</span><span class="v">${range(t.blueEvening)}</span></div>
-    </div>
-  </section>
-  <section class="sec">
-    <h3>Uhrzeit wählen</h3>
-    <div class="strip-wrap">
-      <canvas class="strip" id="strip" width="576" height="68" aria-label="Lichtverlauf über den Tag. Tippen oder ziehen, um eine Uhrzeit zu wählen."></canvas>
-      <div class="ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24 Uhr</span></div>
-      <input type="range" id="time" min="0" max="1435" step="5" value="${S.min}" aria-label="Uhrzeit">
-    </div>
-    <dl class="readout" id="readout"></dl>
-    <div class="legend">
-      <span style="--c:var(--gold)"><i></i>Aufgang</span><span style="--c:var(--sunset)"><i></i>Untergang</span>
-      <span style="--c:var(--accent)"><i></i>Sonne gewählt</span><span style="--c:var(--core)"><i class="dash"></i>Milchstraße</span>
-    </div>
-  </section>
-  <section class="sec">
-    <h3>Wetter</h3>
-    <div id="wx"><p class="muted small">Lade Vorhersage …</p></div>
-  </section>
-  <section class="sec">
-    <h3>Milchstraße in dieser Nacht</h3>
-    <p>${mw}</p>
-    <p class="muted small">${moonTxt}</p>
-  </section>`;
-  body.querySelectorAll(".dates .chip").forEach(b => b.onclick = () => setDate(b.dataset.d));
-  $("#date").onchange = e => e.target.value && setDate(e.target.value);
-  $("#time").oninput = e => { S.min = +e.target.value; updateReadout(s, tz); drawSun(); };
-  const strip = $("#strip");
-  const fromPointer = e => {
-    const r = strip.getBoundingClientRect();
-    S.min = Math.max(0, Math.min(1435, Math.round(((e.clientX - r.left) / r.width) * 1440 / 5) * 5));
-    $("#time").value = S.min; updateReadout(s, tz); drawSun();
-  };
-  let down = false;
-  strip.addEventListener("pointerdown", e => { down = true; strip.setPointerCapture(e.pointerId); fromPointer(e); });
-  strip.addEventListener("pointermove", e => down && fromPointer(e));
-  strip.addEventListener("pointerup", () => down = false);
-  S.profile = A.dayProfile(s.lat, s.lng, S.date, tz);
-  updateReadout(s, tz);
-  loadWeather(s, tz, t);
+  return `<h3>Nacht vom ${esc(fmtDate(S.date))}</h3><p>${mw}</p><p class="muted small">${moonTxt}</p>
+    ${n.best ? `<button class="btn" type="button" id="mwBtn" data-min="${A.minutesOfDay(n.best.t, tz)}" data-date="${A.dateInTz(n.best.t, tz)}">Auf der Karte zeigen (${f(n.best.t)})</button>` : ""}`;
 }
+let arcData = null;
+function wireLight(s, tz){
+  const go = d => setDate(d);
+  $("#dPrev").onclick = () => go(A.addDays(S.date, -1));
+  $("#dNext").onclick = () => go(A.addDays(S.date, 1));
+  $("#date").onchange = e => e.target.value && go(e.target.value);
+  dock.querySelectorAll(".tog").forEach(b => b.onclick = () => {
+    const k = b.dataset.b; S.show[k] = !S.show[k];
+    b.setAttribute("aria-pressed", S.show[k]); store_set("fotoloco-show", JSON.stringify(S.show));
+    drawArc(); updateRO(); drawSky();
+  });
+  const setMin = m => { S.min = Math.max(0, Math.min(1439, m)); updateTime(); };
+  $("#nowBtn").onclick = () => { const now = new Date(), d = A.dateInTz(now, tz); S.min = A.minutesOfDay(now, tz); if (d !== S.date) setDate(d); else updateTime(); };
+  // Lichtzeiten antippen: springt zu dieser Uhrzeit in „Sonne & Mond“
+  dock.querySelectorAll(".tcard[data-min]").forEach(b => b.onclick = () => { S.topic = "licht"; setMin(+b.dataset.min); scrollToTopic(true); markTopic(); });
+  $("#mwBtn") && ($("#mwBtn").onclick = e => {
+    S.show.core = true; store_set("fotoloco-show", JSON.stringify(S.show));
+    S.min = +e.target.dataset.min; S.topic = "licht";
+    if (e.target.dataset.date !== S.date) setDate(e.target.dataset.date); else { render(); drawSky(); }
+  });
+  // Bogengrafik vorbereiten: Höhen über den Tag in 5-Minuten-Schritten
+  const start = A.zonedTime(S.date, 0, tz).getTime();
+  arcData = {tz, s, sun: [], moon: [], core: [], profile: A.dayProfile(s.lat, s.lng, S.date, tz)};
+  for (let i = 0; i <= 288; i++){
+    const d = new Date(start + i * 5 * 6e4);
+    arcData.sun.push(A.sunPos(d, s.lat, s.lng).alt);
+    arcData.moon.push(A.moonPos(d, s.lat, s.lng).alt);
+    arcData.core.push(A.corePos(d, s.lat, s.lng).alt);
+  }
+  const c = $("#arc");
+  const fromPointer = e => { const r = c.getBoundingClientRect(); setMin(Math.round(((e.clientX - r.left) / r.width) * 1440 / 5) * 5); };
+  let down = false;
+  c.addEventListener("pointerdown", e => { down = true; c.setPointerCapture(e.pointerId); fromPointer(e); });
+  c.addEventListener("pointermove", e => down && fromPointer(e));
+  c.addEventListener("pointerup", () => down = false);
+  c.addEventListener("pointercancel", () => down = false);
+  c.addEventListener("keydown", e => {
+    const st = e.shiftKey ? 60 : 5;
+    if (e.key === "ArrowLeft"){ e.preventDefault(); setMin(S.min - st); }
+    if (e.key === "ArrowRight"){ e.preventDefault(); setMin(S.min + st); }
+  });
+  updateRO();
+  requestAnimationFrame(drawArc);
+}
+function updateTime(){ drawArc(); updateRO(); updateWeatherNow(); drawSky(); }
 function setDate(d){
   S.date = d; S.wx = null;
-  render(); drawSun();
+  render(); drawSky();
 }
-function updateReadout(s, tz){
-  const now = A.zonedTime(S.date, S.min, tz), sun = A.sunPos(now, s.lat, s.lng), core = A.corePos(now, s.lat, s.lng);
-  const shadow = sun.alt > 1 ? fmtNum(1 / Math.tan(sun.alt * Math.PI / 180)) + " × Objekthöhe" : "—";
-  const r = $("#readout");
-  if (r) r.innerHTML = `<dt>Uhrzeit</dt><dd><b>${A.fmtTime(now, tz)}</b> · ${A.PHASE_LABEL[A.phase(sun.alt)]}</dd>
-    <dt>Sonne</dt><dd>${fmtNum(sun.alt)}° hoch, Richtung ${A.fmtBearing(sun.b)}</dd>
-    <dt>Schatten</dt><dd>${shadow}</dd>
-    <dt>Milchstraße</dt><dd>${core.alt > 0 ? Math.round(core.alt) + "° hoch, Richtung " + A.fmtBearing(core.b) : "unter dem Horizont"}</dd>`;
-  drawStrip();
-  updateWeatherNow(s, tz);
+function updateRO(){
+  const r = $("#ro"), s = getSpot(S.sel); if (!r || !s) return;
+  const tz = A.tzFor(s.lat, s.lng), now = A.zonedTime(S.date, S.min, tz);
+  const sun = A.sunPos(now, s.lat, s.lng);
+  const parts = [];
+  for (const k of ["sun", "moon", "core"]){
+    if (!S.show[k]) continue;
+    const p = POS[k](now, s.lat, s.lng);
+    const where = p.alt >= 0 ? Math.round(p.alt) + "° · " + A.compass(p.b) + " " + Math.round(p.b) + "°"
+      : k === "sun" && p.alt > -1 ? "am Horizont · " + A.compass(p.b) : "unter Horizont";
+    const extra = k === "moon" ? ` (${Math.round(SunCalc.getMoonIllumination(now).fraction * 100)} %)` : "";
+    parts.push(`<span style="--c:${BODY[k].color}" title="${BODY[k].label}"><i></i>${where}${extra}</span>`);
+  }
+  const shadow = sun.alt > 1 ? `<span class="muted"> · Schatten ${fmtNum(1 / Math.tan(sun.alt * Math.PI / 180))}×</span>` : "";
+  r.innerHTML = `<div class="l1"><b>${A.fmtTime(now, tz)}</b> ${A.PHASE_LABEL[A.phase(sun.alt)]}${shadow}</div><div class="l2">${parts.join("")}</div>`;
 }
-function drawStrip(){
-  const c = $("#strip"); if (!c || !S.profile) return;
-  const g = c.getContext("2d"), W = c.width, H = c.height;
+function drawArc(){
+  const c = $("#arc"); if (!c || !arcData || !c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)){ c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const hy = Math.round(H * 0.72), X = i => i / 288 * W;
+  const Y = alt => alt >= 0 ? hy - alt / 90 * (hy - 8) : hy + Math.min(1, -alt / 30) * (H - hy - 4);
+  // Hintergrund: Lichtphasen (Nacht, blaue Stunde, goldene Stunde, Tag)
   const cols = {night: tok("--night"), blue: tok("--blue"), gold: tok("--gold"), day: tok("--day")};
-  S.profile.forEach((alt, i) => { g.fillStyle = cols[A.phase(alt)]; g.fillRect(Math.floor(i * W / 288), 0, Math.ceil(W / 288) + 1, H); });
-  const x = S.min / 1440 * W;
-  g.fillStyle = "#fff"; g.fillRect(x - 3, 0, 6, H);
-  g.fillStyle = tok("--fg"); g.fillRect(x - 1.5, 0, 3, H);
+  arcData.profile.forEach((alt, i) => {
+    const x0 = Math.round(X(i)), x1 = Math.round(X(i + 1));
+    g.fillStyle = cols[A.phase(alt)];
+    g.globalAlpha = 0.3; g.fillRect(x0, 0, x1 - x0, hy);
+    g.globalAlpha = 1; g.fillRect(x0, hy - 5, x1 - x0, 5);
+  });
+  g.globalAlpha = 1;
+  g.fillStyle = "rgba(0,0,0,.08)"; g.fillRect(0, hy, W, H - hy);
+  g.strokeStyle = tok("--muted"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, hy + .5); g.lineTo(W, hy + .5); g.stroke();
+  const curve = (arr, color, dash) => {
+    g.lineWidth = 2.5; g.strokeStyle = color; g.setLineDash(dash || []);
+    for (const above of [false, true]){
+      g.globalAlpha = above ? 1 : 0.35; g.lineWidth = above ? 2.5 : 1.5;
+      g.beginPath(); let on = false;
+      arr.forEach((a, i) => { const ok = above ? a >= 0 : a < 0; if (ok){ on ? g.lineTo(X(i), Y(a)) : g.moveTo(X(i), Y(a)); on = true; } else on = false; });
+      g.stroke();
+    }
+    g.globalAlpha = 1; g.setLineDash([]);
+  };
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const col = {sun: "#F0A000", moon: dark ? "#E8ECF7" : "#7C86A0", core: tok("--core")};
+  if (S.show.core) curve(arcData.core, col.core, [5, 4]);
+  if (S.show.moon) curve(arcData.moon, col.moon);
+  if (S.show.sun) curve(arcData.sun, col.sun);
+  // Gewählte Uhrzeit
+  const i = S.min / 5, x = X(i);
+  g.fillStyle = tok("--fg"); g.fillRect(x - 1, 0, 2, H);
+  for (const k of ["core", "moon", "sun"]){
+    if (!S.show[k]) continue;
+    const a = arcData[k][Math.round(i)];
+    if (a < -30) continue;
+    g.beginPath(); g.arc(x, Y(a), k === "sun" ? 7 : 6, 0, 7);
+    g.fillStyle = k === "sun" ? (a < A.GOLD_HIGH ? BODY.sun.low : BODY.sun.color) : BODY[k].color;
+    g.globalAlpha = a >= 0 ? 1 : 0.5; g.fill();
+    g.lineWidth = 1.5; g.strokeStyle = BODY[k].stroke; g.stroke(); g.globalAlpha = 1;
+  }
 }
 
 /* ---------- Wetter (Open-Meteo, kostenlos für nicht-kommerzielle Nutzung) ---------- */
@@ -443,8 +678,10 @@ function wxHint(x){
   if (x.all < 15) return "Fast wolkenlos: klares Licht, aber wenig Farbe am Himmel.";
   return "";
 }
-async function loadWeather(s, tz, t){
-  const box = $("#wx"); if (!box) return;
+async function loadWeather(){
+  const box = $("#wx"), s = getSpot(S.sel); if (!box || !s || box.dataset.done === S.date) return;
+  box.dataset.done = S.date;
+  const tz = A.tzFor(s.lat, s.lng), t = A.sunTimes(s.lat, s.lng, S.date, tz);
   const today = A.dateInTz(new Date(), tz);
   const days = (Date.parse(S.date) - Date.parse(today)) / 864e5;
   if (days < 0 || days > 14){ box.innerHTML = `<p class="muted small">Eine Wettervorhersage gibt es nur für die nächsten zwei Wochen.</p>`; return; }
@@ -457,46 +694,19 @@ async function loadWeather(s, tz, t){
     $("#wx").innerHTML = `<div class="wx">${wxCard("Sonnenaufgang", sr)}<div id="wxNow"></div>${wxCard("Sonnenuntergang", ss)}</div>
       <p class="small" id="wxHint">${esc(wxHint(ss) || wxHint(sr))}</p>
       <p class="muted small">Vorhersage: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0)</p>`;
-    updateWeatherNow(s, tz);
+    updateWeatherNow();
+    markTopic();
   } catch {
-    if ($("#wx")) $("#wx").innerHTML = `<p class="muted small">Die Wettervorhersage ist gerade nicht erreichbar.</p>`;
+    if ($("#wx")){ $("#wx").innerHTML = `<p class="muted small">Die Wettervorhersage ist gerade nicht erreichbar.</p>`; $("#wx").dataset.done = ""; }
   }
 }
-function updateWeatherNow(s, tz){
-  const box = $("#wxNow"); if (!box || !S.wx) return;
-  box.outerHTML = `<div id="wxNow">${wxCard(A.fmtTime(A.zonedTime(S.date, S.min, tz), tz) + " Uhr", wxAt(S.wx, A.zonedTime(S.date, S.min, tz)))}</div>`;
-  const n = $("#wxNow"); n.style.display = "contents";
+function updateWeatherNow(){
+  const box = $("#wxNow"), s = getSpot(S.sel); if (!box || !S.wx || !s) return;
+  const tz = A.tzFor(s.lat, s.lng), now = A.zonedTime(S.date, S.min, tz);
+  box.outerHTML = `<div id="wxNow" style="display:contents">${wxCard(A.fmtTime(now, tz) + " Uhr", wxAt(S.wx, now))}</div>`;
 }
 
-function renderPlace(s, body){
-  const na = '<span class="muted">Noch keine Angabe</span>';
-  body.innerHTML = `
-  <section class="sec">
-    ${s.desc ? `<p style="white-space:pre-line">${esc(s.desc)}</p>` : ""}
-    <dl class="facts">
-      <dt>Beste Zeit</dt><dd>${s.bestTimes.length ? esc(s.bestTimes.join(", ")) : na}</dd>
-      <dt>Anfahrt & Parken</dt><dd>${s.parking ? esc(s.parking) : na}</dd>
-      <dt>Umziehen</dt><dd>${s.changing ? esc(CHANGING[s.changing]) : na}</dd>
-      <dt>Andrang</dt><dd>${s.crowd ? lvl(s.crowd, 5, "var(--warn)") + esc(CROWD[s.crowd]) : na}</dd>
-      <dt>Risiko</dt><dd>${s.risk ? lvl({niedrig: 1, mittel: 2, hoch: 3}[s.risk], 3, riskColor(s.risk)) + esc(RISK[s.risk]) : na}</dd>
-      <dt>Rechtliches</dt><dd>${s.legal ? esc(s.legal) : na}</dd>
-      <dt>Drohne</dt><dd>${s.drone ? esc(DRONE[s.drone]) : na}</dd>
-      <dt>Koordinaten</dt><dd class="mono">${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}</dd>
-    </dl>
-    <p class="muted small">Angaben stammen von Nutzern und sind keine Rechtsberatung. Drohnenzonen bitte immer in der offiziellen Karte prüfen, in Deutschland unter <a href="https://www.dipul.de" target="_blank" rel="noopener">dipul.de</a>.</p>
-  </section>`;
-}
-function renderMedia(s, body){
-  body.innerHTML = `
-  <section class="sec">
-    <h3>Fotos</h3>
-    <div class="note">Fotos hochladen kommt mit der gemeinsamen Datenbank.</div>
-  </section>
-  <section class="sec">
-    <h3>Videos</h3>
-    ${s.videos.length ? '<ul class="links">' + s.videos.map(u => `<li><a href="${esc(u)}" target="_blank" rel="noopener">▶ ${esc(u.replace(/^https:\/\/(www\.)?/, ""))}</a></li>`).join("") + "</ul>" : '<p class="muted">Noch keine Videos.</p>'}
-    ${s.shared ? "" : `<div class="row"><input type="url" id="ytIn" placeholder="YouTube-Link einfügen" style="flex:1;min-width:0"><button class="btn" id="ytAdd" type="button">Hinzufügen</button></div><p class="muted small" id="ytMsg" hidden></p>`}
-  </section>`;
+function wireMedia(s){
   $("#ytAdd") && ($("#ytAdd").onclick = () => {
     const u = $("#ytIn").value.trim();
     if (!YT.test(u)){ const m = $("#ytMsg"); m.hidden = false; m.textContent = "Bitte einen Link von youtube.com oder youtu.be einfügen (beginnt mit https://)."; return; }
@@ -504,30 +714,68 @@ function renderMedia(s, body){
     catch (e) { toast(e.message); }
   });
 }
-function renderCommunity(body){
-  body.innerHTML = `
-  <section class="sec">
-    <div class="note">Bewertungen und Kommentare kommen mit der gemeinsamen Datenbank. Dann kannst du Spots nach Motiv, Licht, Ruhe, Erreichbarkeit und Sicherheit bewerten und Tipps mit anderen teilen.</div>
-  </section>`;
-}
 
+/* ---------- Spot öffnen und schließen ---------- */
 function selectSpot(id, fly){
   if (!confirmDiscard()) return;
   const s = getSpot(id); if (!s) return;
   if (S.sel !== id){ S.min = null; S.wx = null; }
-  S.sel = id; S.mode = "spot"; S.dirty = false;
+  S.sel = id; S.mode = "spot"; S.dirty = false; S.menu = false; S.draft = null;
   if (!S.date) S.date = A.dateInTz(new Date(), A.tzFor(s.lat, s.lng));
-  if (S.snap === "peek") snapTo("half");
-  if (map && (fly || !map.getBounds().contains([s.lng, s.lat]))) map.flyTo({center: [s.lng, s.lat], zoom: Math.max(map.getZoom(), 12), duration: 800, padding: mapPadding()});
   history.replaceState(null, "", "#" + shareHash(s));
-  drawSpots(); render(); drawSun();
-  panel.scrollTop = 0;
+  drawSpots(); render();
+  // erst nach dem Zeichnen fliegen, damit die Höhe des Docks bekannt ist
+  requestAnimationFrame(() => {
+    if (map && (fly || !map.getBounds().contains([s.lng, s.lat]))) map.flyTo({center: [s.lng, s.lat], zoom: Math.max(map.getZoom(), 14), duration: 800, padding: mapPadding()});
+    else syncPadding();
+    drawSky();
+  });
 }
 function closeSpot(){
-  S.sel = null; S.mode = "browse";
+  S.sel = null; S.mode = "browse"; S.open = false;
   history.replaceState(null, "", location.pathname + location.search);
-  drawSpots(); drawSun(); render(); snapTo("peek");
+  drawSpots(); drawSky(); render();
+  requestAnimationFrame(syncPadding);
 }
+
+/* ---------- Menü ---------- */
+function renderMenu(){
+  const fs = isStandalone() ? "<p>Du nutzt FotoLoco schon als App im Vollbild.</p>"
+    : isIOS ? "<p>Auf dem iPhone geht Vollbild nur als App: Tippe in Safari auf <b>Teilen</b> (Quadrat mit Pfeil) und dann auf <b>Zum Home-Bildschirm</b>. Starte FotoLoco danach über das neue Symbol.</p>"
+    : "<p>Tippe oben auf das Vollbild-Symbol. Oder installiere FotoLoco als App: im Browser-Menü (⋮) auf <b>App installieren</b> bzw. <b>Zum Startbildschirm hinzufügen</b>.</p>";
+  panel.innerHTML = `
+  <section class="sec">
+    <div class="spread"><h2>FotoLoco</h2><button class="close" id="menuClose" type="button" aria-label="Menü schließen">✕</button></div>
+  </section>
+  <section class="sec"><h3>Vollbild</h3>${fs}</section>
+  <section class="sec">
+    <h3>So funktioniert FotoLoco</h3>
+    <p>Tippe auf einen Spot. Unten erscheinen Themen wie <b>Sonne & Mond</b>, <b>Wetter</b> oder <b>Anfahrt</b>. Ein Tipp klappt das Thema auf, seitlich wischen wechselt zum nächsten.</p>
+    <p>Auf der Karte siehst du dann einen <b>Kreis um den Spot: das ist der Horizont</b>. Je näher etwas zur Mitte rückt, desto höher steht es am Himmel.</p>
+    <div class="legend">
+      <span><i class="dot" style="--c:${BODY.sun.color}"></i>Sonne</span><span><i class="dot" style="--c:${BODY.moon.color}"></i>Mond</span><span><i class="dot" style="--c:${BODY.core.color}"></i>Milchstraße (Zentrum)</span>
+      <span><i class="dots" style="--c:${BODY.sun.color}"></i>Bahn über den Tag</span><span style="--c:#FFB020"><i></i>Aufgang</span><span style="--c:#FF6B3D"><i></i>Untergang</span>
+    </div>
+    <p>In der Bogengrafik unter „Sonne & Mond“ ziehst du mit dem Finger die Uhrzeit. Sonne, Mond und Milchstraße wandern auf der Karte mit.</p>
+  </section>
+  <section class="sec">
+    <div class="note">Testversion: Deine Spots werden nur in diesem Browser gespeichert. Mach ab und zu eine Sicherung.</div>
+    <div class="foot">
+      <button type="button" id="exportBtn">Sicherung herunterladen</button>
+      <button type="button" id="importBtn">Sicherung laden</button>
+      <input type="file" id="importIn" accept="application/json,.json" hidden>
+      <a href="impressum.html">Impressum</a><a href="datenschutz.html">Datenschutz</a>
+    </div>
+  </section>`;
+  $("#menuClose").onclick = () => { S.menu = false; render(); };
+  $("#exportBtn").onclick = exportBackup;
+  $("#importBtn").onclick = () => $("#importIn").click();
+  $("#importIn").onchange = e => importBackup(e.target.files[0]);
+}
+$("#menuBtn").onclick = () => {
+  if (S.mode === "form"){ if (!confirmDiscard()) return; S.draft = null; S.dirty = false; S.mode = S.sel && getSpot(S.sel) ? "spot" : "browse"; removePickMarker(); }
+  S.menu = !S.menu; render();
+};
 
 /* ---------- Teilen ---------- */
 const b64 = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -562,9 +810,8 @@ function openForm(spot, lngLat){
   if (spot) S.draft = {...spot, bestTimes: [...spot.bestTimes], _new: false};
   else S.draft = {id: newId(), name: "", cat: S.filter.size === 1 ? [...S.filter][0] : "aussicht", lat: lngLat.lat, lng: lngLat.lng, desc: "", bestTimes: [],
     parking: "", changing: "", crowd: 0, risk: "", legal: "", drone: "", videos: [], photos: [], priv: false, _new: true};
-  S.mode = "form"; S.dirty = !spot;
-  render(); drawSun();
-  if (S.snap !== "full") snapTo(isDesktop() ? "half" : "full");
+  S.mode = "form"; S.menu = false; S.dirty = !spot;
+  render(); drawSky();
   panel.scrollTop = 0;
 }
 const CROWD_SHORT = ["–", "leer", "wenig", "mittel", "belebt", "voll"];
@@ -594,6 +841,7 @@ function renderForm(){
     <label class="f">Umziehen für Models<select id="fChg">${opts(CHANGING, d.changing)}</select></label>
     <div class="f">Andrang<div class="seg" id="fCrowd" role="group" aria-label="Andrang">${CROWD_SHORT.map((l, i) => `<button type="button" data-v="${i}" aria-pressed="${d.crowd === i}" title="${esc(CROWD[i])}">${l}</button>`).join("")}</div><small id="fCrowdL">${esc(CROWD[d.crowd])}</small></div>
     <label class="f">Risiko<select id="fRisk">${opts(RISK, d.risk)}</select></label>
+    ${d.cat === "parkdeck" ? `<div class="note">${PARKDECK_HINT}</div>` : ""}
     <label class="f">Rechtliches<textarea id="fLegal" maxlength="1500" placeholder="Privatgelände? Genehmigung nötig? Fotografieren erlaubt?">${esc(d.legal)}</textarea></label>
     <label class="f">Drohne<select id="fDrone">${opts(DRONE, d.drone)}</select></label>
   </section>
@@ -609,9 +857,9 @@ function renderForm(){
   panel.querySelectorAll("input,textarea,select").forEach(el => el.addEventListener("input", () => S.dirty = true));
   $("#fCancel").onclick = () => {
     if (!confirmDiscard()) return;
-    S.dirty = false; S.draft = null;
+    S.dirty = false; S.draft = null; removePickMarker();
     if (!d._new && getSpot(d.id)){ S.mode = "spot"; S.sel = d.id; } else S.mode = "browse";
-    render(); drawSun();
+    render(); drawSky(); requestAnimationFrame(syncPadding);
   };
   $("#fRepick").onclick = () => { keep(); startPick(); };
   $("#vPub").onclick = () => { keep(); d.priv = false; S.dirty = true; renderForm(); };
@@ -630,7 +878,7 @@ function renderForm(){
   $("#fSave").onclick = () => { keep(); saveDraft(); };
   $("#fDel") && ($("#fDel").onclick = e => {
     if (e.target.dataset.confirm !== "1"){ e.target.dataset.confirm = "1"; e.target.textContent = "Wirklich löschen?"; return; }
-    try { store.remove(d.id); S.dirty = false; S.draft = null; S.sel = null; S.mode = "browse"; toast("Spot gelöscht."); history.replaceState(null, "", location.pathname); render(); drawSun(); }
+    try { store.remove(d.id); S.dirty = false; S.draft = null; S.sel = null; S.mode = "browse"; toast("Spot gelöscht."); history.replaceState(null, "", location.pathname); render(); drawSky(); }
     catch (err) { showFormMsg(err.message); }
   });
 }
@@ -644,11 +892,12 @@ function saveDraft(){
   const clean = cleanSpot(rec.id, rec, rec.priv);
   if (!clean){ showFormMsg("Die Position ist ungültig. Bitte setze sie neu."); return; }
   try {
+    S.dirty = false; S.draft = null; S.mode = "browse";
     store.put(clean);
-    S.dirty = false; S.draft = null; removePickMarker();
+    removePickMarker();
     toast(d._new ? "Spot gespeichert." : "Änderungen gespeichert.");
-    S.sel = null; selectSpot(clean.id); snapTo("half");
-  } catch (e) { showFormMsg(e.message || "Speichern hat nicht geklappt."); }
+    S.sel = null; selectSpot(clean.id);
+  } catch (e) { S.draft = d; S.mode = "form"; S.dirty = true; showFormMsg(e.message || "Speichern hat nicht geklappt."); }
 }
 
 /* ---------- Spot setzen ---------- */
@@ -656,9 +905,11 @@ let pickMarker = null;
 function startPick(){
   S.pick = true; $("#pickbar").hidden = false;
   if (map) map.getCanvas().style.cursor = "crosshair";
-  if (!isDesktop()) snapTo("peek");
+  sheet.hidden = true; setModeAttr();
+  document.documentElement.style.setProperty("--dock-h", "0px");
+  syncPadding();
 }
-function endPick(){ S.pick = false; $("#pickbar").hidden = true; if (map) map.getCanvas().style.cursor = ""; }
+function endPick(){ S.pick = false; $("#pickbar").hidden = true; if (map) map.getCanvas().style.cursor = ""; setModeAttr(); }
 function removePickMarker(){ pickMarker?.remove(); pickMarker = null; }
 function placePick(ll){
   endPick();
@@ -668,13 +919,13 @@ function placePick(ll){
     pickMarker.on("dragend", () => { if (S.draft){ const p = pickMarker.getLngLat(); S.draft.lat = p.lat; S.draft.lng = p.lng; S.dirty = true; renderForm(); } });
   }
   pickMarker.setLngLat(ll).addTo(map);
-  if (S.mode === "form" && S.draft){ S.draft.lat = ll.lat; S.draft.lng = ll.lng; S.dirty = true; renderForm(); snapTo(isDesktop() ? "half" : "full"); }
+  if (S.mode === "form" && S.draft){ S.draft.lat = ll.lat; S.draft.lng = ll.lng; S.dirty = true; render(); }
   else openForm(null, ll);
 }
-$("#pickCancel").onclick = () => { endPick(); if (S.mode === "form") snapTo("full"); };
+$("#pickCancel").onclick = () => { endPick(); render(); requestAnimationFrame(syncPadding); };
 $("#addBtn").onclick = () => {
   if (!confirmDiscard()) return;
-  S.dirty = false;
+  S.dirty = false; S.menu = false;
   if (!map){ toast("Ohne Karte kann kein Spot gesetzt werden."); return; }
   if (S.mode === "form"){ S.draft = null; S.mode = "browse"; render(); }
   removePickMarker(); startPick();
@@ -764,7 +1015,7 @@ store.subscribe(() => {
   S.spots = store.all();
   drawSpots();
   if (S.mode !== "form") render();
-  drawSun();
+  drawSky();
 });
 async function start(){
   if (store.isEmpty()){
@@ -774,12 +1025,13 @@ async function start(){
   readHash();
   renderChips();
   render();
-  snapTo(S.mode === "spot" ? "half" : "peek");
-  drawSpots(); drawSun();
-  if (S.mode === "spot" && map){ const s = getSpot(S.sel); s && map.jumpTo({center: [s.lng, s.lat], zoom: 12, padding: mapPadding()}); }
+  drawSpots(); drawSky();
+  if (S.mode === "spot" && map){ const s = getSpot(S.sel); s && map.jumpTo({center: [s.lng, s.lat], zoom: 14, padding: mapPadding()}); }
 }
-window.addEventListener("hashchange", () => { readHash(); render(); drawSpots(); drawSun(); });
+window.addEventListener("resize", debounce(() => { syncPadding(); markTopic(); drawArc(); drawSky(); }, 150));
+window.addEventListener("hashchange", () => { readHash(); render(); drawSpots(); drawSky(); });
 window.addEventListener("beforeunload", e => { if (S.mode === "form" && S.dirty){ e.preventDefault(); e.returnValue = ""; } });
-matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { render(); drawSun(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { render(); drawSky(); });
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+if (/[?&]debug\b/.test(location.search)) window.FL = {map, S};
 start();

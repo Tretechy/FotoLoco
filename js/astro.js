@@ -147,3 +147,25 @@ export function distanceKm(a, b){
 const DIRS = ["N","NNO","NO","ONO","O","OSO","SO","SSO","S","SSW","SW","WSW","W","WNW","NW","NNW"];
 export const compass = b => DIRS[Math.round(b / 22.5) % 16];
 export const fmtBearing = b => b == null ? "—" : Math.round(b) + "° " + compass(b);
+
+/* ---------- Himmelsbahnen ---------- */
+// Bahn eines Himmelskörpers zwischen t0 und t1 (Date), aufgeteilt in Stücke über dem Horizont.
+// pos ist sunPos, moonPos oder corePos. Liefert [[{t, alt, b}, …], …].
+export function skyTrack(pos, lat, lng, t0, t1, stepMin = 6){
+  const segs = []; let cur = null, prev = null;
+  for (let t = t0.getTime(); t <= t1.getTime(); t += stepMin * MIN){
+    const p = {t: new Date(t), ...pos(new Date(t), lat, lng)};
+    if (p.alt >= 0){
+      if (!cur){ cur = []; segs.push(cur); if (prev) cur.push(horizonPoint(prev, p)); }
+      cur.push(p);
+    } else if (cur){ cur.push(horizonPoint(prev, p)); cur = null; }
+    prev = p;
+  }
+  return segs;
+}
+// Punkt, an dem die Bahn zwischen a und b den Horizont schneidet (lineare Näherung).
+function horizonPoint(a, b){
+  const k = a.alt / (a.alt - b.alt);
+  let db = ((b.b - a.b + 540) % 360) - 180;
+  return {t: new Date(a.t.getTime() + k * (b.t - a.t)), alt: 0, b: (a.b + k * db + 360) % 360};
+}

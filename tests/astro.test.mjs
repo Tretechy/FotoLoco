@@ -77,3 +77,15 @@ test("Himmelsrichtungen", () => {
   assert.equal(A.compass(135), "SO");
   assert.equal(A.fmtBearing(258.4), "258° WSW");
 });
+
+test("Sonnenbahn: ein Bogen über dem Horizont, Enden am Horizont bei Auf- und Untergang", () => {
+  const tz = A.tzFor(52.52, 13.405);
+  const t0 = A.zonedTime("2025-06-21", 0, tz), t1 = A.zonedTime("2025-06-21", 1439, tz);
+  const segs = A.skyTrack(A.sunPos, 52.52, 13.405, t0, t1, 5);
+  assert.equal(segs.length, 1);
+  const s = segs[0], st = A.sunTimes(52.52, 13.405, "2025-06-21", tz);
+  assert.equal(s[0].alt, 0); assert.equal(s.at(-1).alt, 0);
+  assert.ok(Math.abs(s[0].b - st.sunriseBearing) < 2, "Aufgangsrichtung");
+  assert.ok(Math.abs(s.at(-1).b - st.sunsetBearing) < 2, "Untergangsrichtung");
+  assert.ok(Math.max(...s.map(p => p.alt)) > 60, "Mittagshöhe im Juni über 60°");
+});

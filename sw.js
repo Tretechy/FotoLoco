@@ -1,6 +1,6 @@
 // Offline-Unterstützung: Die App selbst (Code, Schriften, Daten) wird auf dem Gerät zwischengespeichert.
 // Kartenbilder, Wetter und Suche brauchen weiterhin Internet.
-const CACHE = "fotoloco-v3";
+const CACHE = "fotoloco-v4";
 const FILES = [
   "./", "index.html", "css/app.css", "js/app.js", "js/astro.js", "js/store.js", "js/pins.js",
   "vendor/maplibre-gl.js", "vendor/maplibre-gl.css", "vendor/suncalc.js", "vendor/tz-lookup.js",

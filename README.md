@@ -6,10 +6,14 @@ Eine Web-App für Fotografen und Videografen, um Foto-Locations zu finden, zu te
 
 ## Funktionen
 
-- Karte im Vollbild (OpenFreeMap) mit **Satellitenbild** zum Umschalten
+- Karte im Vollbild (OpenFreeMap) mit **Satellitenbild** zum Umschalten (Gebäude dort nur als dünne Umrisse);
+  Vollbild-Knopf (Android/Desktop), auf dem iPhone über „Zum Home-Bildschirm“
+- Kompakte Leiste unten: Spot-Name und Themen-Knöpfe; ein Tipp klappt das Thema auf, seitlich wischen wechselt
+- **Himmel auf der Karte**: Kreis = Horizont, gepunktete Bahnen und aktuelle Position von Sonne, Mond und
+  Milchstraße (einzeln einschaltbar), dazu eine Bogengrafik der Höhen über den Tag zum Ziehen der Uhrzeit
 - Spots in 8 Kategorien, u. a. Parkdeck & Rooftop, Lost Place, Drohnen-Spot, Nacht & Milchstraße
 - **Licht-Planer** in der Ortszeit des Spots: blaue und goldene Stunde, Sonnenauf- und -untergang mit Richtung,
-  Sonnenstand und Schattenlänge zu jeder Uhrzeit, Linien auf der Karte
+  Sonnenstand und Schattenlänge zu jeder Uhrzeit
 - **Wetter** (Bewölkung tief/hoch, Regen) zu Sonnenaufgang, Sonnenuntergang und gewählter Uhrzeit
 - **Milchstraße**: Sichtbarkeitsfenster, höchster Stand mit Richtung, ob der Mond stört
 - Infos vor Ort: Anfahrt & Parken, Umziehen für Models, Andrang, Risiko, Rechtliches, Drohne
